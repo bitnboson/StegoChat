@@ -21,3 +21,9 @@ services:
       
       # Persist the selenium session so you don't lose Discord login cookies when closing Docker
       - ./selenium_profile:/app/selenium_profile
+      
+      # Persist the memes directory to save embeddings.npy between Docker builds
+      - ./memes:/app/memes
+      
+      # Persist the sentence transformers model download cache
+      - ./hf_cache:/root/.cache/huggingface

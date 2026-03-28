@@ -8,3 +8,5 @@ pandas
 requests
 gradio
 selenium
+sentence-transformers
+scikit-learn

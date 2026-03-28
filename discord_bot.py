@@ -222,6 +222,8 @@ class DiscordBot:
                 return
                 
             start_index = 0
+            is_initial_load = (self.last_seen_message_id is None)
+            
             if self.last_seen_message_id:
                 for i, el in enumerate(message_elements):
                     if el.get_attribute('id') == self.last_seen_message_id:
@@ -241,8 +243,8 @@ class DiscordBot:
                     
                 sender = self.last_seen_username or "Unknown"
                 
-                # Skip if we sent this message
-                if self.my_username and self.my_username == sender:
+                # Skip if we sent this message, UNLESS it's the initial history load
+                if self.my_username and self.my_username == sender and not is_initial_load:
                     continue
                 
                 # Check for images in the message (We must target the 'a' tag to get the original CDN link)

@@ -1,2 +1,6 @@
 memes/
 selenium_profile/
+venv/
+output_memes/
+*.zip
+__pycache__

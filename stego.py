@@ -54,77 +54,54 @@ class AdaptiveLSB:
 
     @staticmethod
     def capacity(input_path):
-
         image = cv2.imread(input_path)
-        edges = cv2.Canny(image,100,200)
-
-        pixels = np.sum(edges > 0)
-
+        pixels = image.shape[0] * image.shape[1]
         return pixels * 3 // 8
 
 
     @staticmethod
     def embed(input_path, output_path, secret):
-
         image = cv2.imread(input_path)
 
         secret = add_length_header(secret)
         bits = bytes_to_bits(secret)
-
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        edges = cv2.Canny(gray,100,200)
 
         img = image.copy()
         i = 0
 
         for y in range(img.shape[0]):
             for x in range(img.shape[1]):
+                for c in range(3):
+                    if i >= len(bits):
+                        cv2.imwrite(output_path, img)
+                        return
 
-                if edges[y,x] > 0:
+                    img[y,x,c] = (img[y,x,c] & 0xFE) | int(bits[i])
+                    i += 1
 
-                    for c in range(3):
-
-                        if i >= len(bits):
-                            cv2.imwrite(output_path,img)
-                            return
-
-                        img[y,x,c] = (img[y,x,c] & 0xFE) | int(bits[i])
-                        i += 1
-
-        cv2.imwrite(output_path,img)
+        cv2.imwrite(output_path, img)
 
 
     @staticmethod
     def decode(input_path):
-
         image = cv2.imread(input_path)
-
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        edges = cv2.Canny(gray,100,200)
 
         bits = []
         needed_bits = None
 
         for y in range(image.shape[0]):
             for x in range(image.shape[1]):
+                for c in range(3):
+                    bits.append(str(image[y,x,c] & 1))
 
-                if edges[y,x] > 0:
+                    if len(bits) == 32 and needed_bits is None:
+                        header = bits_to_bytes(''.join(bits))
+                        msg_len = int.from_bytes(header,"big")
+                        needed_bits = 32 + msg_len*8
 
-                    for c in range(3):
-
-                        bits.append(str(image[y,x,c] & 1))
-
-                        if len(bits) == 32 and needed_bits is None:
-
-                            header = bits_to_bytes(''.join(bits))
-                            msg_len = int.from_bytes(header,"big")
-
-                            needed_bits = 32 + msg_len*8
-
-                        if needed_bits and len(bits) >= needed_bits:
-
-                            data = bits_to_bytes(''.join(bits))
-                            return remove_length_header(data)
+                    if needed_bits and len(bits) >= needed_bits:
+                        data = bits_to_bytes(''.join(bits))
+                        return remove_length_header(data)
 
         return b""
 # ------------------------------------------------------------

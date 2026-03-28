@@ -4,6 +4,7 @@ import pandas as pd
 import requests
 import json
 import gradio as gr
+import base64
 from stego import AdaptiveLSB
 from discord_bot import DiscordBot
 
@@ -26,81 +27,48 @@ def save_config(server, channel):
 
 config = load_config()
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2:1b"
+from meme_selector import MemeSelector
+
 MEMES_DIR = "memes/images"
-LABELS_FILE = "memes/labels.csv"
 OUTPUT_DIR = "output_memes"
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-try:
-    df_memes = pd.read_csv(LABELS_FILE)
-except Exception as e:
-    df_memes = None
-    print(f"Could not load meme labels: {e}")
+print("Initializing semantic meme selector...")
+meme_selector_service = MemeSelector()
 
 meme_history = []
 
-def select_meme():
-    if df_memes is None or len(df_memes) == 0:
-        return None
-
-    sample_df = df_memes.sample(n=min(20, len(df_memes)))
+def select_meme(user_message):
+    global meme_history
+    meme_path = meme_selector_service.select_meme(user_message, meme_history)
     
-    meme_options = []
-    for idx, row in sample_df.iterrows():
-        meme_options.append(f"ID: {row['image_name']} | Text: {str(row.get('text_corrected', ''))[:100]}")
+    if meme_path:
+        image_name = os.path.basename(meme_path)
+        meme_history.append(image_name)
+        # Keep only the last 30 memes in history to prevent repetition
+        if len(meme_history) > 30:
+            meme_history = meme_history[-30:]
+        return meme_path
     
-    options_str = "\n".join(meme_options)
-    
-    history_str = "\n".join([f"- {m}" for m in meme_history[-5:]]) if meme_history else "No memes yet, start the conversation!"
-    
-    prompt = f"""You are participating in a meme battle chat.
-Here is the recent history of memes sent:
-{history_str}
+    return None
 
-Choose the MOST appropriate next meme from the list below to continue the meme conversation smoothly or start a funny new topic.
-Respond ONLY with the exact ID (e.g. image_123.jpg).
 
-Options:
-{options_str}
-
-Chosen ID:"""
-
+def get_image_html(image_path, height=100,width=100):
     try:
-        response = requests.post(OLLAMA_URL, json={
-            "model": MODEL_NAME,
-            "prompt": prompt,
-            "stream": False
-        })
-        response.raise_for_status()
-        result = response.json()['response'].strip()
-        
-        for img_name in sample_df['image_name']:
-            if img_name in result:
-                # Add chosen meme to history
-                text_val = sample_df.loc[sample_df['image_name'] == img_name, 'text_corrected'].values[0]
-                meme_history.append(str(text_val))
-                return os.path.join(MEMES_DIR, img_name)
-                
-        fallback_img = sample_df.iloc[0]['image_name']
-        fallback_text = sample_df.iloc[0].get('text_corrected', fallback_img)
-        meme_history.append(str(fallback_text))
-        return os.path.join(MEMES_DIR, fallback_img)
-
+        with open(image_path, "rb") as image_file:
+            encoded_string = base64.b64encode(image_file.read()).decode()
+            ext = os.path.splitext(image_path)[1][1:].lower()
+            if ext == 'jpg': ext = 'jpeg'
+            return f'<img src="data:image/{ext};base64,{encoded_string}" style="height: {height}px;width: {width}px; border-radius: 8px; margin-top: 5px;"/>'
     except Exception as e:
-        print(f"Error calling Ollama: {e}")
-        return os.path.join(MEMES_DIR, sample_df.iloc[0]['image_name'])
-
+        return f"[Image not found]"
 
 def send_message(history, user_message):
     if not user_message.strip():
         return history, ""
 
-    history.append({"role": "user", "content": user_message})
-    
-    meme_path = select_meme()
+    meme_path = select_meme(user_message)
     if not meme_path or not os.path.exists(meme_path):
         # Fallback to default cover if available
         if os.path.exists("cover.png"):
@@ -114,12 +82,12 @@ def send_message(history, user_message):
     
     try:
         AdaptiveLSB.embed(meme_path, output_path, user_message.encode('utf-8'))
-        history.append({"role": "assistant", "content": {"path": output_path}})
-        history.append({"role": "assistant", "content": f"System: Meme generated and saved to {output_path}"})
+        
+        img_html = get_image_html(output_path, height=60, width=60)
+        history.append({"role": "user", "content": f"{user_message}<br>{img_html}"})
         
         if bot.is_running and bot.target_server and bot.target_channel:
             success, msg = bot.send_message(output_path, text="Incoming meme delivery!")
-            history.append({"role": "assistant", "content": f"Discord Bot: {msg}"})
             
     except Exception as e:
         history.append({"role": "assistant", "content": f"System Error embedding message: {e}"})
@@ -141,8 +109,12 @@ def decode_message(history, image_path, sender_name="Other Person"):
     except Exception as e:
         decoded_text = f"[Error decoding: {e}]"
 
-    history.append({"role": "user", "content": {"path": image_path}})
-    history.append({"role": "assistant", "content": f"{sender_name}: {decoded_text}"})
+    img_html = get_image_html(image_path, height=60, width=60)
+    
+    if bot.my_username and sender_name == bot.my_username:
+        history.append({"role": "user", "content": f"{decoded_text}<br>*(History)*<br>{img_html}"})
+    else:
+        history.append({"role": "assistant", "content": f"**{sender_name}**: {decoded_text}<br>{img_html}"})
 
     return history
 
@@ -163,8 +135,11 @@ def connect_headless(server, channel):
     success = bot.start(headless=True)
     if success:
         bot.start_polling()
-        return "**Bot Status:** Connected & Polling Headlessly 🟢"
+        username = bot.my_username if bot.my_username else "Unknown"
+        return f"**Bot Status:** Connected & Polling Headlessly 🟢 | Logged in as: **{username}**"
     else:
+        if bot.driver and "login" in bot.driver.current_url:
+            return "**Bot Status:** Session not logged in. Please use Interactive Login 🔴"
         return "**Bot Status:** Connection Failed 🔴"
 
 def open_debug():
@@ -187,13 +162,15 @@ with gr.Blocks(title="StegoChat") as demo:
     with gr.Accordion("Discord Integration Settings", open=False):
         discord_status = gr.Markdown("**Bot Status:** Disconnected 🔴")
         with gr.Row():
-            server_input = gr.Textbox(label="Server Name or ID", value=config.get("server", ""))
-            channel_input = gr.Textbox(label="Text Channel Name", value=config.get("channel", ""))
-        with gr.Row():
-            interactive_login_btn = gr.Button("Interactive Login (First Time)")
-            connect_headless_btn = gr.Button("Connect & Start Headless Poll", variant="primary")
-            debug_window_btn = gr.Button("Open Debug Window")
+            with gr.Column(scale=1):
+                server_input = gr.Textbox(label="Server Name or ID", value=config.get("server", ""))
+                channel_input = gr.Textbox(label="Text Channel Name", value=config.get("channel", ""))
             
+            with gr.Column(scale=1):    
+                interactive_login_btn = gr.Button("Interactive Login (First Time)")
+                connect_headless_btn = gr.Button("Connect & Start Headless Poll", variant="primary")
+                debug_window_btn = gr.Button("Open Debug Window")
+            gr.Column(scale=1)
     chatbot = gr.Chatbot(height=500, avatar_images=(None, None))
     
     with gr.Row():
