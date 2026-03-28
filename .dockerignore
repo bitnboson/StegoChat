@@ -1,0 +1,11 @@
+venv/
+.env
+__pycache__/
+*.pyc
+.git/
+.vscode/
+selenium_profile/
+memes/received/
+discord_config.json
+old
+output_memes
