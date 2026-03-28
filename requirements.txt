@@ -1,0 +1,10 @@
+opencv-python-headless
+numpy
+jpegio
+PyWavelets
+scipy
+scikit-image
+pandas
+requests
+gradio
+selenium

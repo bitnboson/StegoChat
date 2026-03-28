@@ -1,0 +1,23 @@
+version: "3.8"
+
+services:
+  stegochat:
+    build: .
+    container_name: stegochat
+    
+    # Run securely on host network to easily reach host's Ollama at localhost:11434
+    network_mode: "host"
+    shm_size: '2gb'
+    cap_add:
+      - SYS_ADMIN
+      
+    # Environment trick to tell Chrome inside Docker where the physical monitor is!
+    environment:
+      - DISPLAY=${DISPLAY}
+      
+    volumes:
+      # Pass the literal X11 GUI Unix socket into the container so the "Headless=False" browser pops up correctly
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      
+      # Persist the selenium session so you don't lose Discord login cookies when closing Docker
+      - ./selenium_profile:/app/selenium_profile
